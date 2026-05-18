@@ -7,6 +7,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;600;700&family=DM+Mono:wght@400;500&family=Outfit:wght@300;400;500;600&display=swap" rel="stylesheet">
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
 <style>
 :root{
   --gold:#C8A84B;--gold-dim:rgba(200,168,75,0.15);--gold-dim2:rgba(200,168,75,0.07);
@@ -395,11 +396,11 @@ const FIREBASE_CONFIG = {
   messagingSenderId: "178103372785",
   appId:             "1:178103372785:web:ee1450b4062b3b88121250",
 };
-const ADMIN_PASS = "cba2026";   // Cambiá esta clave
+const ADMIN_EMAIL = "afontanb@gmail.com";  // Email del admin en Firebase Auth
 // ═══════════════════════════════════════════════════════
 
 const fbOk = Object.values(FIREBASE_CONFIG).every(v=>v!=="FILL_IN");
-const isAdmin = fbOk && new URLSearchParams(window.location.search).get('admin')===ADMIN_PASS;
+let isAdmin = false;
 let dbRef=null, ownWrite=false, fbTimer=null;
 
 // Players
@@ -587,7 +588,83 @@ function initFB(){
       const data=snap.val();
       if(data){S=mergeSt(data);render();}
     },e=>console.error('FB listener:',e));
+
+    // Auth: escuchar cambios de sesión
+    firebase.auth().onAuthStateChanged(user=>{
+      const wasAdmin = isAdmin;
+      isAdmin = !!(user && user.email === ADMIN_EMAIL);
+      if(isAdmin !== wasAdmin) render();
+      // Actualizar UI del login modal
+      updateAuthUI(user);
+    });
+
+    // Si viene ?admin en la URL, mostrar modal de login
+    if(new URLSearchParams(window.location.search).has('admin')){
+      setTimeout(()=>{ if(!isAdmin) showLoginModal(); }, 800);
+    }
   }catch(e){console.error('FB init:',e);}
+}
+
+function showLoginModal(){
+  if(document.getElementById('loginModal')) return;
+  const m = document.createElement('div');
+  m.id = 'loginModal';
+  m.style.cssText = `position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:9999;display:flex;align-items:center;justify-content:center;`;
+  m.innerHTML = `
+    <div style="background:#111923;border:1px solid rgba(200,168,75,0.3);border-radius:12px;padding:32px;width:320px;max-width:90vw;">
+      <div style="font-family:'Cormorant Garamond',serif;font-size:22px;color:#C8A84B;letter-spacing:2px;margin-bottom:6px;">CBA TOUR</div>
+      <div style="font-size:11px;color:#7A8090;letter-spacing:1px;margin-bottom:24px;">ACCESO ADMINISTRADOR</div>
+      <div id="loginError" style="display:none;background:rgba(232,74,74,0.1);border:1px solid rgba(232,74,74,0.3);color:#E84A4A;font-size:12px;padding:8px 12px;border-radius:6px;margin-bottom:16px;"></div>
+      <input id="loginEmail" type="email" placeholder="Email" value="admin@cbatour.com"
+        style="width:100%;padding:10px 12px;background:#0C1219;border:1px solid rgba(255,255,255,0.1);border-radius:6px;color:#E8E2D8;font-size:13px;margin-bottom:10px;font-family:'Outfit',sans-serif;outline:none;">
+      <input id="loginPwd" type="password" placeholder="Contraseña"
+        style="width:100%;padding:10px 12px;background:#0C1219;border:1px solid rgba(255,255,255,0.1);border-radius:6px;color:#E8E2D8;font-size:13px;margin-bottom:20px;font-family:'Outfit',sans-serif;outline:none;">
+      <button onclick="doLogin()"
+        style="width:100%;padding:11px;background:#C8A84B;border:none;border-radius:6px;color:#0C1219;font-size:13px;font-weight:600;cursor:pointer;font-family:'Outfit',sans-serif;letter-spacing:1px;">
+        INGRESAR
+      </button>
+      <button onclick="document.getElementById('loginModal').remove()"
+        style="width:100%;padding:8px;background:transparent;border:none;color:#4A5060;font-size:12px;cursor:pointer;margin-top:8px;font-family:'Outfit',sans-serif;">
+        Cancelar
+      </button>
+    </div>`;
+  document.body.appendChild(m);
+  setTimeout(()=>{ const p=document.getElementById('loginPwd'); if(p) p.focus(); },100);
+  // Enter en contraseña
+  m.querySelector('#loginPwd').addEventListener('keydown',e=>{ if(e.key==='Enter') doLogin(); });
+}
+
+function doLogin(){
+  const email = document.getElementById('loginEmail').value.trim();
+  const pwd   = document.getElementById('loginPwd').value;
+  const errEl = document.getElementById('loginError');
+  errEl.style.display='none';
+  firebase.auth().signInWithEmailAndPassword(email, pwd)
+    .then(()=>{
+      document.getElementById('loginModal').remove();
+    })
+    .catch(err=>{
+      errEl.textContent = err.code === 'auth/wrong-password' || err.code === 'auth/user-not-found'
+        ? 'Email o contraseña incorrectos'
+        : 'Error al iniciar sesión';
+      errEl.style.display='block';
+      document.getElementById('loginPwd').value='';
+      document.getElementById('loginPwd').focus();
+    });
+}
+
+function doLogout(){
+  firebase.auth().signOut().then(()=>{ isAdmin=false; render(); });
+}
+
+function updateAuthUI(user){
+  const mb = document.getElementById('modeBadge');
+  if(!mb) return;
+  if(user && user.email === ADMIN_EMAIL){
+    mb.innerHTML = `<div class="mode-badge admin" style="cursor:pointer" onclick="doLogout()" title="Cerrar sesión">✏️ Admin ↗</div>`;
+  } else {
+    mb.innerHTML = `<div class="mode-badge viewer"><span class="live-dot"></span>En vivo</div>`;
+  }
 }
 
 // Helpers
@@ -915,7 +992,28 @@ function render(){
   document.querySelectorAll('.ni').forEach(el=>el.classList.remove('active'));
   const ae=document.getElementById('ni-'+S.tab);if(ae)ae.classList.add('active');
   const mb=document.getElementById('mbw');
-  if(mb)mb.innerHTML=fbOk?(isAdmin?`<div class="mode-badge admin">✏️ Admin</div>`:`<div class="mode-badge viewer"><span class="live-dot"></span>En vivo</div>`):`<div class="mode-badge viewer" style="font-size:10px">⚙ Sin Firebase</div>`;
+  if(mb){
+    mb.id='mbw'; mb.innerHTML=''; // clear
+    const inner=document.createElement('div');
+    inner.id='modeBadge';
+    if(fbOk){
+      if(isAdmin){
+        inner.className='mode-badge admin';
+        inner.style.cursor='pointer';
+        inner.title='Cerrar sesión';
+        inner.innerHTML='✏️ Admin ↗';
+        inner.onclick=doLogout;
+      } else {
+        inner.className='mode-badge viewer';
+        inner.innerHTML='<span class="live-dot"></span>En vivo';
+      }
+    } else {
+      inner.className='mode-badge viewer';
+      inner.style.fontSize='10px';
+      inner.innerHTML='⚙ Sin Firebase';
+    }
+    mb.appendChild(inner);
+  }
   const vb=document.getElementById('vb');
   if(vb)vb.style.display=(fbOk&&!isAdmin)?'flex':'none';
   updBadges();
@@ -946,7 +1044,7 @@ function rSetup0(){
       <li>Subir el HTML a <a href="https://vercel.com/new" target="_blank" style="color:var(--gold)">vercel.com/new</a> (arrastrar el archivo)</li>
     </ol>
     <div style="margin-top:22px;padding:14px;background:var(--bg4);border-radius:var(--r);font-size:12px;color:var(--dim);line-height:2">
-      <strong style="color:var(--gold)">Tu URL de admin:</strong> <code>tu-sitio.vercel.app?admin=cba2026</code><br>
+      <strong style="color:var(--gold)">Tu URL de admin:</strong> <code>tu-sitio.vercel.app?admin</code> (requiere login)<br>
       <strong style="color:var(--azul)">URL para jugadores:</strong> <code>tu-sitio.vercel.app</code>
     </div>
   </div>`;
